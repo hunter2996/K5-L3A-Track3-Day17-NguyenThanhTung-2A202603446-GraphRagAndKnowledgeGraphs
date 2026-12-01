@@ -117,7 +117,7 @@ def _load_cache() -> dict[str, dict]:
     if _cache is None:
         _cache = {}
         if _CACHE_FILE.exists():
-            for line in _CACHE_FILE.read_text().splitlines():
+            for line in _CACHE_FILE.read_text(encoding="utf-8").splitlines():
                 try:
                     row = json.loads(line)
                     _cache[row["key"]] = row
@@ -171,10 +171,11 @@ def _bedrock(model: str, system: str, prompt: str, max_tokens: int) -> tuple[str
 def _openai(model: str, system: str, prompt: str, max_tokens: int) -> tuple[str, int, int]:
     from openai import OpenAI
 
-    client = OpenAI(base_url=os.getenv("OPENAI_BASE_URL") or None)
+    client = OpenAI(base_url=os.getenv("OPENAI_BASE_URL") or None, max_retries=0)
     resp = client.chat.completions.create(
-        # Newer OpenAI models take max_completion_tokens and reject a custom temperature.
-        model=model, max_completion_tokens=max_tokens,
+        # Newer OpenAI & Gemini thinking models take max_completion_tokens, reject custom
+        # temperature, and count thinking tokens against max_completion_tokens.
+        model=model, max_completion_tokens=max(max_tokens, THINKING_FLOOR),
         messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}])
     u = resp.usage
     return resp.choices[0].message.content or "", u.prompt_tokens, u.completion_tokens
@@ -247,16 +248,25 @@ def chat(prompt: str, system: str = "You are a helpful assistant.", tier: str = 
         return row["text"]
 
     fn = _PROVIDERS[provider]
-    t0 = time.time()
-    for attempt in range(4):
+    for attempt in range(8):
         try:
+            t0 = time.time()
             text, tin, tout = fn(model, system, prompt, max_tokens)
             break
         except Exception as exc:  # retry transient errors with backoff
-            if attempt == 3 or provider == "stub":
+            code = getattr(exc, "status_code", None)
+            if attempt == 7 or provider == "stub" or code in (400, 401, 403, 404, 413):
                 raise
-            wait = 2 ** attempt * 3
-            print(f"  [llm] {type(exc).__name__}: {str(exc)[:120]} -> retry in {wait}s")
+            wait = min(45, 2 ** attempt * 3)
+            resp = getattr(exc, "response", None)
+            if resp is not None and getattr(resp, "headers", None):
+                ra = resp.headers.get("retry-after")
+                if ra:
+                    try:
+                        wait = max(wait, min(65, float(ra) + 1.0))
+                    except ValueError:
+                        pass
+            print(f"  [llm] {type(exc).__name__}: {str(exc)[:120]} -> retry in {wait:.1f}s")
             time.sleep(wait)
     sec = time.time() - t0
     u.seconds += sec
@@ -269,7 +279,7 @@ def chat(prompt: str, system: str = "You are a helpful assistant.", tier: str = 
         row = {"key": key, "text": text, "in": tin, "out": tout, "sec": round(sec, 2)}
         with _lock:
             cache[key] = row
-            with _CACHE_FILE.open("a") as f:
+            with _CACHE_FILE.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
     return text
 
