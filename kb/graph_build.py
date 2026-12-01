@@ -123,7 +123,7 @@ def extract_triples(page: dict) -> list[dict]:
         f"Title: {page['title']}\n"
         f"Slug: {page['slug']}\n"
         f"Section: {page.get('section', '')}\n\n"
-        f"Markdown:\n{page['markdown'][:12000]}"
+        f"Markdown:\n{page['markdown'][:5000]}"
     )
     raw = llm.chat(prompt, system=EXTRACT_SYSTEM, tier="strong", max_tokens=1500)
     items = llm.parse_json(raw, default=[])

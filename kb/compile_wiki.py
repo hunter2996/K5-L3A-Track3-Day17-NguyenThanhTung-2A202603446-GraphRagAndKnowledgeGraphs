@@ -92,7 +92,7 @@ def page_notes(page: dict) -> dict:
         f"Slug: {page['slug']}\n"
         f"Section: {page.get('section', '')}\n\n"
         f"Allowed topics:\n{topic_list}\n\n"
-        f"Markdown:\n{page['markdown'][:10000]}"
+        f"Markdown:\n{page['markdown'][:5000]}"
     )
     raw = llm.chat(prompt, system=NOTES_SYSTEM, tier="fast", max_tokens=600)
     data = llm.parse_json(raw, default={})
@@ -173,7 +173,17 @@ def compile_topic(topic: str, member_facts: list[tuple[str, str]], related_facts
         f"Related facts from other pages (check for conflicts or cross-references):\n{fmt(related_facts)}\n\n"
         f"Near-duplicate pages merged into canonical pages:\n{dup_note}"
     )
-    return llm.chat(prompt, system=COMPILE_SYSTEM, tier="strong", max_tokens=2048).strip()
+    max_tok = 2048
+    if len(prompt) > 16000:
+        prompt = (
+            f"Topic id: {topic}\n"
+            f"Topic scope: {TOPICS.get(topic, topic)}\n\n"
+            f"Member facts:\n{fmt(member_facts)[:11000]}\n\n"
+            f"Related facts from other pages (check for conflicts or cross-references):\n{fmt(related_facts)[:3500]}\n\n"
+            f"Near-duplicate pages merged into canonical pages:\n{dup_note[:1000]}"
+        )
+        max_tok = 1536
+    return llm.chat(prompt, system=COMPILE_SYSTEM, tier="strong", max_tokens=max_tok).strip()
 
 
 def build(limit: int | None = None) -> dict:
